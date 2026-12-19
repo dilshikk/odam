@@ -4,6 +4,7 @@
  * Config is stored in the `settings` table; negative feedback goes to `reviews` (source "QR").
  */
 import api from "@/lib/api.ts";
+import type { LangCode } from "@/hooks/use-language.ts";
 
 export type QrPlatformId = "google" | "yandex" | "2gis" | "tripadvisor";
 
@@ -19,6 +20,21 @@ export type QrContent = {
   thank_you_text: string;
 };
 
+/** Text fields the admin can translate. Russian is the base language stored in `content`. */
+export const QR_TRANSLATABLE_KEYS = [
+  "restaurant_name",
+  "subtitle",
+  "reviews_title",
+  "reviews_subtitle",
+  "menu_button_text",
+  "footer_text",
+  "thank_you_text",
+] as const satisfies readonly (keyof QrContent)[];
+
+export type QrTranslatableKey = (typeof QR_TRANSLATABLE_KEYS)[number];
+export type QrTranslationLang = Exclude<LangCode, "ru">;
+export type QrTranslations = Partial<Record<QrTranslationLang, Partial<Record<QrTranslatableKey, string>>>>;
+
 /** Platform as the public page sees it (only enabled ones are sent). */
 export type QrPublicPlatform = {
   id: QrPlatformId;
@@ -29,6 +45,7 @@ export type QrPublicPlatform = {
 
 export type QrPublicConfig = {
   content: QrContent;
+  translations?: QrTranslations;
   platforms: QrPublicPlatform[];
   gating_enabled: boolean;
   rating_threshold: number;
@@ -39,13 +56,17 @@ export type QrAdminPlatform = QrPublicPlatform & { enabled: boolean; position: n
 /** Editable part of the config (the admin form state). */
 export type QrDraft = {
   content: QrContent;
+  translations: QrTranslations;
   platforms: QrAdminPlatform[];
   gating_enabled: boolean;
   rating_threshold: number;
 };
 
 /** Telegram credentials live in server/.env; the admin only learns whether they are set. */
-export type QrAdminConfig = QrDraft & { telegram_configured: boolean };
+export type QrAdminConfig = Omit<QrDraft, "translations"> & {
+  translations?: QrTranslations;
+  telegram_configured: boolean;
+};
 
 export type QrFeedbackPayload = {
   platform: QrPlatformId;
@@ -76,6 +97,7 @@ export const DEFAULT_QR_CONTENT: QrContent = {
 export function toQrDraft(config: QrAdminConfig): QrDraft {
   return {
     content: config.content,
+    translations: config.translations ?? {},
     platforms: config.platforms,
     gating_enabled: config.gating_enabled,
     rating_threshold: config.rating_threshold,

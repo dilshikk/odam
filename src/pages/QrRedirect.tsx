@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import PageMeta from "@/components/page-meta.tsx";
 import { useLanguage } from "@/hooks/use-language.ts";
+import { qrText } from "@/lib/i18n/qr.ts";
 
 // Use CDN worker — avoids build-time bundling issues on Android Chrome
 pdfjsLib.GlobalWorkerOptions.workerSrc =
@@ -20,6 +21,7 @@ export default function QrRedirect() {
   const [total, setTotal] = useState(0);
   const [rendered, setRendered] = useState(0);
   const { lang } = useLanguage();
+  const t = qrText[lang];
 
   useEffect(() => {
     let cancelled = false;
@@ -87,14 +89,14 @@ export default function QrRedirect() {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-white p-6 text-center">
         <PageMeta slug="qr" lang={lang} />
-        <p className="text-gray-600 text-sm">Не удалось загрузить меню.</p>
+        <p className="text-gray-600 text-sm">{t.menuError}</p>
         <a
           href={PDF_URL}
           target="_blank"
           rel="noreferrer"
           className="px-5 py-2.5 bg-black text-white rounded-xl text-sm font-medium"
         >
-          Открыть PDF
+          {t.openPdf}
         </a>
       </div>
     );
@@ -107,10 +109,10 @@ export default function QrRedirect() {
 
       {/* Header */}
       <div className="sticky top-0 z-10 bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between">
-        <span className="font-semibold text-gray-800 text-sm">Меню Mado</span>
+        <span className="font-semibold text-gray-800 text-sm">{t.menuTitle}</span>
         <div className="flex items-center gap-3">
           {!loading && total > 0 && (
-            <span className="text-xs text-gray-400">{rendered} / {total} стр.</span>
+            <span className="text-xs text-gray-400">{rendered} / {total} {t.pages}</span>
           )}
           <a
             href={PDF_URL}
@@ -118,7 +120,7 @@ export default function QrRedirect() {
             rel="noreferrer"
             className="text-xs text-gray-500 underline"
           >
-            Скачать
+            {t.download}
           </a>
         </div>
       </div>
@@ -128,7 +130,7 @@ export default function QrRedirect() {
         <div className="flex items-center justify-center py-20">
           <div className="text-center space-y-3">
             <div className="w-8 h-8 border-2 border-gray-300 border-t-black rounded-full animate-spin mx-auto" />
-            <p className="text-sm text-gray-500">Загружаем меню…</p>
+            <p className="text-sm text-gray-500">{t.menuLoading}</p>
           </div>
         </div>
       )}

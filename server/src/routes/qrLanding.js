@@ -13,6 +13,7 @@ import {
   sanitizeContent,
   sanitizePlatforms,
   sanitizeThreshold,
+  sanitizeTranslations,
   sendTelegramMessage,
   toAdminView,
   toPublicView,
@@ -156,6 +157,8 @@ router.put('/admin', ...adminOnly, async (req, res) => {
 
   const next = {
     content: body.content !== undefined ? sanitizeContent(body.content, current.content) : current.content,
+    translations:
+      body.translations !== undefined ? sanitizeTranslations(body.translations) : current.translations,
     platforms: body.platforms !== undefined ? sanitizePlatforms(body.platforms) : current.platforms,
     gating_enabled: body.gating_enabled !== undefined ? body.gating_enabled === true : current.gating_enabled,
     rating_threshold:

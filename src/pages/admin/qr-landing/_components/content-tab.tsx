@@ -1,22 +1,59 @@
 import { useRef, useState } from "react";
 import { ImageUp, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils.ts";
 import api from "@/lib/api.ts";
+import { LANG_OPTIONS, type LangCode } from "@/hooks/use-language.ts";
+import { QR_DEFAULT_TEXTS } from "@/lib/i18n/qr.ts";
 import { getPublicFileUrl } from "@/lib/public-api.ts";
-import type { QrContent } from "@/lib/qr-landing.ts";
+import type {
+  QrContent,
+  QrTranslatableKey,
+  QrTranslationLang,
+  QrTranslations,
+} from "@/lib/qr-landing.ts";
 import { Field, TextAreaField } from "./fields.tsx";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 export default function ContentTab({
   content,
+  translations,
   onChange,
+  onTranslationChange,
 }: {
   content: QrContent;
+  translations: QrTranslations;
   onChange: (key: keyof QrContent, value: string) => void;
+  onTranslationChange: (lang: QrTranslationLang, key: QrTranslatableKey, value: string) => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [lang, setLang] = useState<LangCode>("ru");
+
+  const textValue = (key: QrTranslatableKey) =>
+    lang === "ru" ? content[key] : (translations[lang]?.[key] ?? "");
+
+  const setText = (key: QrTranslatableKey, value: string) => {
+    if (lang === "ru") onChange(key, value);
+    else onTranslationChange(lang, key, value);
+  };
+
+  // An empty translation shows the guest this text, so it is the most honest placeholder
+  const textPlaceholder = (key: QrTranslatableKey, ruPlaceholder?: string) => {
+    if (lang === "ru") return ruPlaceholder;
+    const russian = content[key];
+    return !russian || russian === QR_DEFAULT_TEXTS.ru[key] ? QR_DEFAULT_TEXTS[lang][key] : russian;
+  };
+
+  const textField = (key: QrTranslatableKey, label: string, ruPlaceholder?: string) => (
+    <Field
+      label={label}
+      value={textValue(key)}
+      onChange={(v) => setText(key, v)}
+      placeholder={textPlaceholder(key, ruPlaceholder)}
+    />
+  );
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
@@ -82,51 +119,53 @@ export default function ContentTab({
       </div>
 
       <Field
-        label="Название ресторана"
-        value={content.restaurant_name}
-        onChange={(v) => onChange("restaurant_name", v)}
-        placeholder="MADO"
+        label="Ссылка кнопки меню"
+        value={content.menu_button_url}
+        onChange={(v) => onChange("menu_button_url", v)}
+        placeholder="/qr/menu"
+        hint="GET-параметры из QR-ссылки (например ?table=5) добавятся автоматически"
       />
-      <Field
-        label="Подзаголовок"
-        value={content.subtitle}
-        onChange={(v) => onChange("subtitle", v)}
-        placeholder="Спасибо, что посетили нас!"
-      />
-      <Field
-        label="Заголовок блока отзывов"
-        value={content.reviews_title}
-        onChange={(v) => onChange("reviews_title", v)}
-      />
-      <Field
-        label="Подзаголовок блока отзывов"
-        value={content.reviews_subtitle}
-        onChange={(v) => onChange("reviews_subtitle", v)}
-      />
-      <div className="grid sm:grid-cols-2 gap-4">
-        <Field
-          label="Текст кнопки меню"
-          value={content.menu_button_text}
-          onChange={(v) => onChange("menu_button_text", v)}
-        />
-        <Field
-          label="Ссылка кнопки меню"
-          value={content.menu_button_url}
-          onChange={(v) => onChange("menu_button_url", v)}
-          placeholder="/qr/menu"
-          hint="GET-параметры из QR-ссылки (например ?table=5) добавятся автоматически"
+
+      <div className="border-t border-border pt-5 space-y-5">
+        <div className="space-y-2">
+          <span className="text-sm font-medium text-foreground block">Тексты страницы</span>
+          <div className="inline-flex rounded-lg bg-muted p-1">
+            {LANG_OPTIONS.map((option) => (
+              <button
+                key={option.code}
+                type="button"
+                onClick={() => setLang(option.code)}
+                className={cn(
+                  "px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer",
+                  lang === option.code
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {option.flag} {option.label}
+              </button>
+            ))}
+          </div>
+          {lang !== "ru" && (
+            <p className="text-xs text-muted-foreground">
+              Пустое поле — гость увидит текст из подсказки (стандартный перевод или русский текст).
+            </p>
+          )}
+        </div>
+
+        {textField("restaurant_name", "Название ресторана", "MADO")}
+        {textField("subtitle", "Подзаголовок", "Спасибо, что посетили нас!")}
+        {textField("reviews_title", "Заголовок блока отзывов")}
+        {textField("reviews_subtitle", "Подзаголовок блока отзывов")}
+        {textField("menu_button_text", "Текст кнопки меню")}
+        {textField("footer_text", "Текст в футере")}
+        <TextAreaField
+          label="Сообщение после негативного отзыва"
+          value={textValue("thank_you_text")}
+          onChange={(v) => setText("thank_you_text", v)}
+          placeholder={textPlaceholder("thank_you_text")}
         />
       </div>
-      <Field
-        label="Текст в футере"
-        value={content.footer_text}
-        onChange={(v) => onChange("footer_text", v)}
-      />
-      <TextAreaField
-        label="Сообщение после негативного отзыва"
-        value={content.thank_you_text}
-        onChange={(v) => onChange("thank_you_text", v)}
-      />
     </div>
   );
 }

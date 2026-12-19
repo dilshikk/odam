@@ -1,24 +1,40 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { BookOpen, ChevronRight } from "lucide-react";
 import PageMeta from "@/components/page-meta.tsx";
-import { useLanguage } from "@/hooks/use-language.ts";
+import { cn } from "@/lib/utils.ts";
+import { LANG_OPTIONS, useLanguage, type LangCode } from "@/hooks/use-language.ts";
+import { qrText } from "@/lib/i18n/qr.ts";
 import { getPublicFileUrl, publicApi } from "@/lib/public-api.ts";
 import { DEFAULT_QR_CONTENT, type QrPublicPlatform } from "@/lib/qr-landing.ts";
 import ReviewSheet from "./_components/review-sheet.tsx";
+import { resolveQrContent } from "./_lib/content.ts";
 import { buildMenuLink } from "./_lib/menu-link.ts";
 
 const menuButtonClass =
   "flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#B5915B] py-3.5 text-[15px] font-semibold text-white shadow-[0_6px_16px_-8px_rgba(181,145,91,0.9)] transition-colors hover:bg-[#A6824D] active:scale-[0.99]";
 
+function isLangCode(value: string | null): value is LangCode {
+  return LANG_OPTIONS.some((option) => option.code === value);
+}
+
 /** First screen after scanning the table QR code: thank-you hero, review platforms, menu button. */
 export default function QrLandingPage() {
-  const { lang } = useLanguage();
+  const { lang, setLang } = useLanguage();
+  const t = qrText[lang];
   const [searchParams] = useSearchParams();
   const [selected, setSelected] = useState<QrPublicPlatform | null>(null);
   const closeSheet = useCallback(() => setSelected(null), []);
+
+  // A QR code or link can force the language: /qr?table=5&lang=en
+  const langParam = searchParams.get("lang");
+  useEffect(() => {
+    if (isLangCode(langParam)) setLang(langParam);
+    // setLang is recreated on every render of the provider; run only when the link changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [langParam]);
 
   const { data, isPending } = useQuery({
     queryKey: ["qr-landing", "public"],
@@ -27,14 +43,14 @@ export default function QrLandingPage() {
   });
 
   // If the API is down the guest still gets the default texts and a working menu button
-  const content = data?.content ?? DEFAULT_QR_CONTENT;
+  const content = resolveQrContent(data?.content ?? DEFAULT_QR_CONTENT, data?.translations, lang);
   const platforms = data?.platforms ?? [];
   const table = searchParams.get("table") ?? "";
   const menuLink = buildMenuLink(content.menu_button_url, searchParams);
   const menuLabel = (
     <>
       <BookOpen className="size-[18px]" strokeWidth={2} />
-      {content.menu_button_text || DEFAULT_QR_CONTENT.menu_button_text}
+      {content.menu_button_text}
     </>
   );
 
@@ -43,8 +59,27 @@ export default function QrLandingPage() {
       <PageMeta slug="qr" lang={lang} />
 
       <main className="mx-auto w-full max-w-[420px] rounded-[22px] border border-[#E7E5E0] bg-white px-3.5 pt-3.5 pb-5 font-sans text-[#1E1E1E] sm:shadow-[0_20px_50px_-30px_rgba(31,42,36,0.45)]">
+        <div className="mb-3 flex justify-end gap-1" role="group" aria-label={t.language}>
+          {LANG_OPTIONS.map((option) => (
+            <button
+              key={option.code}
+              type="button"
+              onClick={() => setLang(option.code)}
+              aria-pressed={lang === option.code}
+              className={cn(
+                "cursor-pointer rounded-full px-2.5 py-1 text-xs font-semibold transition-colors",
+                lang === option.code
+                  ? "bg-[#1F2A24] text-[#F5ECDD]"
+                  : "text-[#7A7A7A] hover:bg-[#F1EFEA]"
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+
         {isPending ? (
-          <LandingSkeleton />
+          <LandingSkeleton label={t.loading} />
         ) : (
           <>
             {/* Hero */}
@@ -128,7 +163,7 @@ export default function QrLandingPage() {
             gatingEnabled={data?.gating_enabled ?? true}
             threshold={data?.rating_threshold ?? 3}
             table={table}
-            thankYouText={content.thank_you_text || DEFAULT_QR_CONTENT.thank_you_text}
+            thankYouText={content.thank_you_text}
             onClose={closeSheet}
           />
         )}
@@ -137,9 +172,9 @@ export default function QrLandingPage() {
   );
 }
 
-function LandingSkeleton() {
+function LandingSkeleton({ label }: { label: string }) {
   return (
-    <div className="animate-pulse" aria-label="Загрузка">
+    <div className="animate-pulse" aria-label={label}>
       <div className="rounded-[18px] bg-[#1F2A24] p-2.5 pb-5">
         <div className="aspect-[16/10] w-full rounded-[14px] bg-white/10" />
         <div className="mx-auto mt-4 h-7 w-3/4 rounded bg-white/15" />
