@@ -7,6 +7,8 @@ import {
   type QrAdminConfig,
   type QrContent,
   type QrDraft,
+  type QrTranslatableKey,
+  type QrTranslationLang,
 } from "@/lib/qr-landing.ts";
 import ContentTab from "./_components/content-tab.tsx";
 import PlatformsTab from "./_components/platforms-tab.tsx";
@@ -38,6 +40,15 @@ export default function QrLandingAdminPage() {
   const patchDraft = (patch: Partial<QrDraft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
   const setContent = (key: keyof QrContent, value: string) =>
     setDraft((d) => (d ? { ...d, content: { ...d.content, [key]: value } } : d));
+  const setTranslation = (lang: QrTranslationLang, key: QrTranslatableKey, value: string) =>
+    setDraft((d) =>
+      d
+        ? {
+            ...d,
+            translations: { ...d.translations, [lang]: { ...d.translations[lang], [key]: value } },
+          }
+        : d
+    );
 
   const handleSave = async () => {
     if (!draft) return;
@@ -120,7 +131,12 @@ export default function QrLandingAdminPage() {
             ))}
           </div>
         ) : activeTab === "Контент" ? (
-          <ContentTab content={draft.content} onChange={setContent} />
+          <ContentTab
+            content={draft.content}
+            translations={draft.translations}
+            onChange={setContent}
+            onTranslationChange={setTranslation}
+          />
         ) : activeTab === "Площадки" ? (
           <PlatformsTab platforms={draft.platforms} onChange={(platforms) => patchDraft({ platforms })} />
         ) : (

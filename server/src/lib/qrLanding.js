@@ -29,6 +29,18 @@ export const DEFAULT_PLATFORMS = [
 // URL fields may be long; everything else is short display text.
 const URL_KEYS = new Set(['hero_image_url', 'menu_button_url']);
 
+/** Russian lives in `content`; these languages get optional per-field translations. */
+const TRANSLATION_LANGS = ['uz', 'en', 'tr'];
+const TRANSLATABLE_KEYS = [
+  'restaurant_name',
+  'subtitle',
+  'reviews_title',
+  'reviews_subtitle',
+  'menu_button_text',
+  'footer_text',
+  'thank_you_text',
+];
+
 // ── Small helpers ─────────────────────────────────────────────────────────────
 
 export function badRequest(message) {
@@ -67,6 +79,23 @@ function pickContentStrings(stored) {
   return result;
 }
 
+/** Keeps only known languages and fields; empty strings are dropped so the page falls back. */
+export function sanitizeTranslations(input) {
+  const result = {};
+  if (!input || typeof input !== 'object') return result;
+  for (const lang of TRANSLATION_LANGS) {
+    const source = input[lang];
+    if (!source || typeof source !== 'object') continue;
+    const fields = {};
+    for (const key of TRANSLATABLE_KEYS) {
+      const value = cleanString(source[key], 500);
+      if (value) fields[key] = value;
+    }
+    if (Object.keys(fields).length > 0) result[lang] = fields;
+  }
+  return result;
+}
+
 /** Always returns the 4 known platforms, merged with stored overrides and sorted by position. */
 export function mergePlatforms(list) {
   const stored = Array.isArray(list) ? list : [];
@@ -89,6 +118,7 @@ export function mergePlatforms(list) {
 export function normalizeConfig(stored) {
   return {
     content: { ...DEFAULT_CONTENT, ...pickContentStrings(stored?.content) },
+    translations: sanitizeTranslations(stored?.translations),
     platforms: mergePlatforms(stored?.platforms),
     gating_enabled: typeof stored?.gating_enabled === 'boolean' ? stored.gating_enabled : true,
     rating_threshold: isValidThreshold(stored?.rating_threshold) ? stored.rating_threshold : 3,
@@ -143,6 +173,7 @@ export function sanitizeThreshold(value) {
 export function toPublicView(config) {
   return {
     content: config.content,
+    translations: config.translations,
     platforms: config.platforms
       .filter((p) => p.enabled)
       .map(({ id, name, icon, url }) => ({ id, name, icon, url })),
