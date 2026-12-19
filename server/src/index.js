@@ -26,8 +26,6 @@ import pagesRoutes from './routes/pages.js';
 import mediaRoutes from './routes/media.js';
 import dashboardRoutes from './routes/dashboard.js';
 import qrLandingRoutes from './routes/qrLanding.js';
-import pool from './db/pool.js';
-import { migrateQrLanding } from './db/migrations/qrLanding.js';
 
 dotenv.config();
 
@@ -111,11 +109,6 @@ app.use((err, req, res, next) => {
 app.use((req, res) => {
   res.status(404).json({ error: 'Route not found' });
 });
-
-// Idempotent: creates the QR landing tables on first start, so deploys need no manual step.
-migrateQrLanding(pool)
-  .then(() => console.log('✓ QR landing tables ready'))
-  .catch((error) => console.error('QR landing migration failed:', error));
 
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);

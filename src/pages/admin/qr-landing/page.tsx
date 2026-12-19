@@ -11,9 +11,8 @@ import {
 import ContentTab from "./_components/content-tab.tsx";
 import PlatformsTab from "./_components/platforms-tab.tsx";
 import TelegramTab from "./_components/telegram-tab.tsx";
-import FeedbackTab from "./_components/feedback-tab.tsx";
 
-const TABS = ["Контент", "Площадки", "Telegram и фильтр", "Внутренние отзывы"] as const;
+const TABS = ["Контент", "Площадки", "Telegram и фильтр"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function QrLandingAdminPage() {
@@ -44,16 +43,7 @@ export default function QrLandingAdminPage() {
     if (!draft) return;
     setSaving(true);
     try {
-      const next = await qrLandingAdminApi.update({
-        content: draft.content,
-        platforms: draft.platforms,
-        gating_enabled: draft.gating_enabled,
-        rating_threshold: draft.rating_threshold,
-        telegram_chat_id: draft.telegram_chat_id.trim(),
-        // The token is write-only: only sent when the admin typed a new one
-        ...(draft.telegram_bot_token.trim() ? { telegram_bot_token: draft.telegram_bot_token.trim() } : {}),
-        ...(draft.clear_telegram_bot_token ? { clear_telegram_bot_token: true } : {}),
-      });
+      const next = await qrLandingAdminApi.update(draft);
       setSaved(next);
       setDraft(toQrDraft(next));
       setJustSaved(true);
@@ -65,15 +55,13 @@ export default function QrLandingAdminPage() {
     }
   };
 
-  const showSave = activeTab !== "Внутренние отзывы";
-
   return (
     <div className="space-y-5 max-w-3xl">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-serif font-bold">QR-лендинг</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Первый экран после сканирования QR-кода: отзывы и переход в меню
+            Первый экран после сканирования QR-кода. Негативные отзывы попадают в раздел «Отзывы»
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -86,22 +74,20 @@ export default function QrLandingAdminPage() {
             <ExternalLink className="w-4 h-4" />
             Открыть
           </a>
-          {showSave && (
-            <button
-              onClick={() => void handleSave()}
-              disabled={saving || !draft}
-              className="flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {saving ? (
-                <span className="w-4 h-4 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin" />
-              ) : justSaved ? (
-                <Check className="w-4 h-4" />
-              ) : (
-                <Save className="w-4 h-4" />
-              )}
-              {saving ? "Сохранение..." : justSaved ? "Сохранено!" : "Сохранить"}
-            </button>
-          )}
+          <button
+            onClick={() => void handleSave()}
+            disabled={saving || !draft}
+            className="flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {saving ? (
+              <span className="w-4 h-4 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin" />
+            ) : justSaved ? (
+              <Check className="w-4 h-4" />
+            ) : (
+              <Save className="w-4 h-4" />
+            )}
+            {saving ? "Сохранение..." : justSaved ? "Сохранено!" : "Сохранить"}
+          </button>
         </div>
       </div>
 
@@ -122,9 +108,7 @@ export default function QrLandingAdminPage() {
       </div>
 
       <div className="bg-card border border-border rounded-xl p-4 sm:p-6">
-        {activeTab === "Внутренние отзывы" ? (
-          <FeedbackTab />
-        ) : loadError ? (
+        {loadError ? (
           <div className="flex items-center gap-2 text-sm text-red-600 dark:text-red-400">
             <AlertCircle className="w-4 h-4" />
             {loadError}
@@ -140,7 +124,11 @@ export default function QrLandingAdminPage() {
         ) : activeTab === "Площадки" ? (
           <PlatformsTab platforms={draft.platforms} onChange={(platforms) => patchDraft({ platforms })} />
         ) : (
-          <TelegramTab draft={draft} saved={saved} onChange={patchDraft} />
+          <TelegramTab
+            draft={draft}
+            telegramConfigured={saved.telegram_configured}
+            onChange={patchDraft}
+          />
         )}
       </div>
     </div>

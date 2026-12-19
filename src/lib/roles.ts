@@ -77,7 +77,7 @@ const SECTION_ACCESS: Record<NavSectionKey, UserRole[]> = {
   users: ["admin"],
   activity: ["admin"],
   settings: ["admin"],
-  // Holds the Telegram bot token: admin only (server: routes/qrLanding.js authorize(['admin']))
+  // Server: routes/qrLanding.js authorize(['admin'])
   qr_landing: ["admin"],
 };
 

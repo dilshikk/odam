@@ -1,31 +1,60 @@
+import crypto from 'crypto';
 import express from 'express';
+import jwt from 'jsonwebtoken';
 import pool from '../db/pool.js';
-import { authenticate, authorize } from '../middleware/auth.js';
+import { JWT_SECRET, authenticate, authorize } from '../middleware/auth.js';
 
 const router = express.Router();
 
-// Get all reviews
+const STAFF_ROLES = ['admin', 'marketing'];
+const BOT_REVIEW_SOURCE = 'Telegram';
+
+/**
+ * Optional auth for public endpoints: staff see every review, everyone else only approved ones.
+ * An invalid or missing token is treated as a guest (never a 401), so the public page keeps working.
+ */
+function isStaff(req) {
+  const token = req.headers.authorization?.split(' ')[1];
+  if (!token) return false;
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    return STAFF_ROLES.includes(decoded?.role);
+  } catch {
+    return false;
+  }
+}
+
+/** @mado_uzbot authenticates with a shared key (BOT_API_KEY). Constant-time compare. */
+function isValidBotKey(header) {
+  const expected = process.env.BOT_API_KEY?.trim();
+  if (!expected || typeof header !== 'string') return false;
+  const given = Buffer.from(header);
+  const wanted = Buffer.from(expected);
+  return given.length === wanted.length && crypto.timingSafeEqual(given, wanted);
+}
+
+function cleanString(value, max) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+// Get reviews. Guests (the public /reviews page) only ever receive approved reviews.
 router.get('/', async (req, res) => {
-  const { status, location_id } = req.query;
+  const { location_id } = req.query;
+  const status = isStaff(req) ? req.query.status : 'approved';
 
   let query = 'SELECT id, author_name, rating, text, source, location_id, status, created_at FROM reviews';
   const params = [];
-  let paramCount = 0;
+  const conditions = [];
 
-  if (status || location_id) {
-    const conditions = [];
-    if (status) {
-      paramCount++;
-      conditions.push(`status = $${paramCount}`);
-      params.push(status);
-    }
-    if (location_id) {
-      paramCount++;
-      conditions.push(`location_id = $${paramCount}`);
-      params.push(location_id);
-    }
-    query += ' WHERE ' + conditions.join(' AND ');
+  if (status) {
+    params.push(status);
+    conditions.push(`status = $${params.length}`);
   }
+  if (location_id) {
+    params.push(location_id);
+    conditions.push(`location_id = $${params.length}`);
+  }
+  if (conditions.length) query += ' WHERE ' + conditions.join(' AND ');
 
   query += ' ORDER BY created_at DESC';
 
@@ -75,8 +104,35 @@ router.post('/', async (req, res) => {
   res.status(201).json(result.rows[0]);
 });
 
+// Review left inside @mado_uzbot. The bot already notified the group, so nothing is sent here.
+router.post('/bot', async (req, res) => {
+  if (!isValidBotKey(req.headers['x-bot-key'])) {
+    return res.status(401).json({ error: 'Invalid bot key' });
+  }
+
+  const body = req.body ?? {};
+  const rating = Number(body.rating);
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    return res.status(400).json({ error: 'rating must be an integer from 1 to 5' });
+  }
+
+  const result = await pool.query(
+    `INSERT INTO reviews (author_name, rating, text, source, status)
+     VALUES ($1, $2, $3, $4, 'new')
+     RETURNING id`,
+    [
+      cleanString(body.author_name, 255) || 'Гость Telegram',
+      rating,
+      cleanString(body.text, 2000) || 'Без комментария',
+      BOT_REVIEW_SOURCE,
+    ]
+  );
+
+  res.status(201).json({ id: result.rows[0].id });
+});
+
 // Update review status
-router.patch('/:id/status', authenticate, authorize(['admin', 'marketing']), async (req, res) => {
+router.patch('/:id/status', authenticate, authorize(STAFF_ROLES), async (req, res) => {
   const { id } = req.params;
   const { status } = req.body;
 

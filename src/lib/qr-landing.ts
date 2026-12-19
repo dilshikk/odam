@@ -1,6 +1,7 @@
 /**
  * QR landing page: shared types, defaults and the admin API.
  * Server side: server/src/routes/qrLanding.js (+ server/src/lib/qrLanding.js).
+ * Config is stored in the `settings` table; negative feedback goes to `reviews` (source "QR").
  */
 import api from "@/lib/api.ts";
 
@@ -35,56 +36,16 @@ export type QrPublicConfig = {
 
 export type QrAdminPlatform = QrPublicPlatform & { enabled: boolean; position: number };
 
-/** Admin view. The bot token is never returned — only whether it is set and its last 4 chars. */
-export type QrAdminConfig = {
-  content: QrContent;
-  platforms: QrAdminPlatform[];
-  gating_enabled: boolean;
-  rating_threshold: number;
-  telegram_chat_id: string;
-  telegram_token_set: boolean;
-  telegram_token_hint: string | null;
-};
-
-export type QrAdminUpdate = {
-  content?: QrContent;
-  platforms?: QrAdminPlatform[];
-  gating_enabled?: boolean;
-  rating_threshold?: number;
-  telegram_chat_id?: string;
-  telegram_bot_token?: string;
-  clear_telegram_bot_token?: boolean;
-};
-
-/** Editable state of the admin form. `telegram_bot_token` is a new value to save ("" = keep). */
+/** Editable part of the config (the admin form state). */
 export type QrDraft = {
   content: QrContent;
   platforms: QrAdminPlatform[];
   gating_enabled: boolean;
   rating_threshold: number;
-  telegram_chat_id: string;
-  telegram_bot_token: string;
-  clear_telegram_bot_token: boolean;
 };
 
-export type QrFeedbackStatus = "new" | "in_progress" | "resolved";
-export type QrTelegramStatus = "pending" | "sent" | "failed" | "skipped";
-
-export type QrFeedback = {
-  id: number;
-  platform: QrPlatformId;
-  platform_name: string | null;
-  rating: number;
-  comment: string;
-  contact: string | null;
-  table_ref: string | null;
-  telegram_status: QrTelegramStatus;
-  telegram_error: string | null;
-  status: QrFeedbackStatus;
-  created_at: string;
-};
-
-export type QrFeedbackPage = { data: QrFeedback[]; total: number; limit: number; offset: number };
+/** Telegram credentials live in server/.env; the admin only learns whether they are set. */
+export type QrAdminConfig = QrDraft & { telegram_configured: boolean };
 
 export type QrFeedbackPayload = {
   platform: QrPlatformId;
@@ -112,49 +73,21 @@ export const DEFAULT_QR_CONTENT: QrContent = {
   thank_you_text: "Спасибо! Мы уже передали ваш отзыв управляющему и скоро разберёмся",
 };
 
-export const FEEDBACK_STATUS_LABELS: Record<QrFeedbackStatus, string> = {
-  new: "Новый",
-  in_progress: "В работе",
-  resolved: "Решён",
-};
-
 export function toQrDraft(config: QrAdminConfig): QrDraft {
   return {
     content: config.content,
     platforms: config.platforms,
     gating_enabled: config.gating_enabled,
     rating_threshold: config.rating_threshold,
-    telegram_chat_id: config.telegram_chat_id ?? "",
-    telegram_bot_token: "",
-    clear_telegram_bot_token: false,
   };
 }
 
 export const qrLandingAdminApi = {
   get: () => api.request("/qr-landing/admin") as Promise<QrAdminConfig>,
 
-  update: (payload: QrAdminUpdate) =>
+  update: (payload: Partial<QrDraft>) =>
     api.request("/qr-landing/admin", { method: "PUT", body: JSON.stringify(payload) }) as Promise<QrAdminConfig>,
 
-  /** Empty fields fall back to the saved token / chat id on the server. */
-  sendTest: (payload: { telegram_bot_token?: string; telegram_chat_id?: string }) =>
-    api.request("/qr-landing/admin/telegram/test", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }) as Promise<{ ok: boolean }>,
-
-  listFeedback: (params: { limit: number; offset: number; status?: QrFeedbackStatus }) => {
-    const query = new URLSearchParams({ limit: String(params.limit), offset: String(params.offset) });
-    if (params.status) query.set("status", params.status);
-    return api.request(`/qr-landing/admin/feedback?${query.toString()}`) as Promise<QrFeedbackPage>;
-  },
-
-  updateFeedbackStatus: (id: number, status: QrFeedbackStatus) =>
-    api.request(`/qr-landing/admin/feedback/${id}/status`, {
-      method: "PATCH",
-      body: JSON.stringify({ status }),
-    }) as Promise<{ id: number; status: QrFeedbackStatus }>,
-
-  deleteFeedback: (id: number) =>
-    api.request(`/qr-landing/admin/feedback/${id}`, { method: "DELETE" }) as Promise<{ message: string }>,
+  sendTest: () =>
+    api.request("/qr-landing/admin/telegram/test", { method: "POST" }) as Promise<{ ok: boolean }>,
 };

@@ -1,7 +1,10 @@
-import crypto from 'crypto';
-import { JWT_SECRET } from '../middleware/auth.js';
-
 // ── Defaults ──────────────────────────────────────────────────────────────────
+
+/** The QR landing config is one JSON value in the existing `settings` table. */
+export const QR_SETTINGS_KEY = 'qr_landing';
+
+/** `reviews.source` for negative feedback left on the QR page. */
+export const QR_REVIEW_SOURCE = 'QR';
 
 export const DEFAULT_CONTENT = {
   hero_image_url:
@@ -22,8 +25,6 @@ export const DEFAULT_PLATFORMS = [
   { id: '2gis', name: '2GIS', icon: '2', url: '', enabled: true, position: 2 },
   { id: 'tripadvisor', name: 'Tripadvisor', icon: '★', url: '', enabled: true, position: 3 },
 ];
-
-export const FEEDBACK_STATUSES = ['new', 'in_progress', 'resolved'];
 
 // URL fields may be long; everything else is short display text.
 const URL_KEYS = new Set(['hero_image_url', 'menu_button_url']);
@@ -52,13 +53,8 @@ export function isSafeUrl(value, { allowRelative = false } = {}) {
   }
 }
 
-/** Numeric chat ids (negative for groups/supergroups) or a public @channel username. */
-export function isValidChatId(value) {
-  return /^(-?\d{1,20}|@[A-Za-z0-9_]{5,32})$/.test(value);
-}
-
-export function isValidBotToken(value) {
-  return /^\d{5,15}:[A-Za-z0-9_-]{30,}$/.test(value);
+function isValidThreshold(value) {
+  return Number.isInteger(value) && value >= 1 && value <= 4;
 }
 
 // ── Config normalisation ──────────────────────────────────────────────────────
@@ -89,14 +85,13 @@ export function mergePlatforms(list) {
     .map((p, index) => ({ ...p, position: index }));
 }
 
-export function normalizeConfig(row) {
+/** `stored` is the parsed JSON from settings (or undefined on first run). */
+export function normalizeConfig(stored) {
   return {
-    content: { ...DEFAULT_CONTENT, ...pickContentStrings(row?.content) },
-    platforms: mergePlatforms(row?.platforms),
-    gating_enabled: row?.gating_enabled ?? true,
-    rating_threshold: row?.rating_threshold ?? 3,
-    telegram_bot_token_enc: row?.telegram_bot_token_enc ?? null,
-    telegram_chat_id: row?.telegram_chat_id ?? '',
+    content: { ...DEFAULT_CONTENT, ...pickContentStrings(stored?.content) },
+    platforms: mergePlatforms(stored?.platforms),
+    gating_enabled: typeof stored?.gating_enabled === 'boolean' ? stored.gating_enabled : true,
+    rating_threshold: isValidThreshold(stored?.rating_threshold) ? stored.rating_threshold : 3,
   };
 }
 
@@ -136,39 +131,15 @@ export function sanitizePlatforms(input) {
   return mergePlatforms(cleaned);
 }
 
-// ── Secret storage (AES-256-GCM) ──────────────────────────────────────────────
-
-function getEncryptionKey() {
-  // QR_SECRETS_KEY is preferred: rotating JWT_SECRET would otherwise make the stored token unreadable.
-  const secret = process.env.QR_SECRETS_KEY || JWT_SECRET;
-  return crypto.createHash('sha256').update(secret).digest();
-}
-
-export function encryptSecret(plain) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', getEncryptionKey(), iv);
-  const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return ['v1', iv.toString('base64'), tag.toString('base64'), encrypted.toString('base64')].join(':');
-}
-
-export function decryptSecret(stored) {
-  if (!stored) return null;
-  try {
-    const [version, iv, tag, data] = stored.split(':');
-    if (version !== 'v1') return null;
-    const decipher = crypto.createDecipheriv('aes-256-gcm', getEncryptionKey(), Buffer.from(iv, 'base64'));
-    decipher.setAuthTag(Buffer.from(tag, 'base64'));
-    return Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()]).toString('utf8');
-  } catch {
-    console.error('QR landing: could not decrypt the Telegram bot token (encryption key changed?)');
-    return null;
-  }
+export function sanitizeThreshold(value) {
+  const threshold = Number(value);
+  if (!isValidThreshold(threshold)) throw badRequest('Порог оценки должен быть от 1 до 4');
+  return threshold;
 }
 
 // ── Views ─────────────────────────────────────────────────────────────────────
 
-/** What the public page receives. Never includes the bot token or the chat id. */
+/** What the public page receives. */
 export function toPublicView(config) {
   return {
     content: config.content,
@@ -180,34 +151,36 @@ export function toPublicView(config) {
   };
 }
 
-/** What the admin panel receives. The token itself is never returned, only a masked hint. */
+/** What the admin panel receives. Telegram credentials live in .env and are never sent. */
 export function toAdminView(config) {
-  const token = decryptSecret(config.telegram_bot_token_enc);
-  return {
-    content: config.content,
-    platforms: config.platforms,
-    gating_enabled: config.gating_enabled,
-    rating_threshold: config.rating_threshold,
-    telegram_chat_id: config.telegram_chat_id,
-    telegram_token_set: Boolean(token),
-    telegram_token_hint: token ? `••••${token.slice(-4)}` : null,
-  };
+  return { ...config, telegram_configured: getTelegramTarget() !== null };
 }
 
-// ── Telegram ──────────────────────────────────────────────────────────────────
+// ── Telegram (same bot and group as @mado_uzbot) ──────────────────────────────
 
-export function formatNegativeFeedback({ rating, platform, table, comment, contact }) {
+/** Read at call time so a changed .env only needs a restart, never a DB edit. */
+export function getTelegramTarget() {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_REVIEWS_CHAT_ID?.trim();
+  return token && chatId ? { token, chatId } : null;
+}
+
+/** Mirrors the bot's "⭐ Отзыв #id 🚨" format so managers see one style in the group. */
+export function formatNegativeFeedback({ id, rating, platform, table, comment, contact }) {
   return [
-    `⚠️ Негативный отзыв (Оценка: ${rating}/5)`,
+    `⭐ Отзыв с QR-страницы #${id} 🚨`,
+    `${'⭐'.repeat(rating)} (${rating}/5)`,
+    '',
     `Площадка: ${platform}`,
-    `Стол: ${table || ''}`,
-    `Комментарий: ${comment}`,
-    `Контакт: ${contact || ''}`,
+    `Стол: ${table || '—'}`,
+    `Контакт: ${contact || '—'}`,
+    '',
+    `📝 ${comment}`,
   ].join('\n');
 }
 
 /** Sends plain text (no parse_mode) so guest input never breaks Markdown/HTML parsing. */
-export async function sendTelegramMessage(token, chatId, text) {
+export async function sendTelegramMessage({ token, chatId }, text) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
   try {
