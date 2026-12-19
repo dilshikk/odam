@@ -78,6 +78,19 @@ function buildReviewText({ comment, platform, table, contact }) {
   return `${comment}\n\n${meta.join('\n')}`;
 }
 
+/** Runs after the response is sent: retries can take ~20 s and the guest should not wait for them. */
+function notifyTelegramInBackground(reviewId, text) {
+  const target = getTelegramTarget();
+  if (!target) {
+    console.warn(`QR review #${reviewId}: Telegram is not configured, saved to reviews only`);
+    return;
+  }
+  sendTelegramMessage(target, text).catch((error) => {
+    // The review is already saved in /admin/reviews, so nothing is lost
+    console.error(`QR review #${reviewId}: Telegram error after retries:`, error.message);
+  });
+}
+
 // ── Public ────────────────────────────────────────────────────────────────────
 
 router.get('/public', async (req, res) => {
@@ -123,22 +136,12 @@ router.post('/feedback', feedbackLimiter, async (req, res) => {
   );
   const reviewId = rows[0].id;
 
-  const target = getTelegramTarget();
-  if (target) {
-    try {
-      await sendTelegramMessage(
-        target,
-        formatNegativeFeedback({ id: reviewId, rating, platform: platform.name, table, comment, contact })
-      );
-    } catch (error) {
-      // The review is already saved in /admin/reviews, so the guest still gets a success screen
-      console.error(`QR review #${reviewId}: Telegram error:`, error.message);
-    }
-  } else {
-    console.warn(`QR review #${reviewId}: Telegram is not configured, saved to reviews only`);
-  }
-
   res.status(201).json({ action: 'internal', id: reviewId });
+
+  notifyTelegramInBackground(
+    reviewId,
+    formatNegativeFeedback({ id: reviewId, rating, platform: platform.name, table, comment, contact })
+  );
 });
 
 // ── Admin ─────────────────────────────────────────────────────────────────────

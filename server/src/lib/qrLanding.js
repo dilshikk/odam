@@ -179,10 +179,19 @@ export function formatNegativeFeedback({ id, rating, platform, table, comment, c
   ].join('\n');
 }
 
-/** Sends plain text (no parse_mode) so guest input never breaks Markdown/HTML parsing. */
-export async function sendTelegramMessage({ token, chatId }, text) {
+// The server's first connection to api.telegram.org sometimes hangs for ~5 s while the next
+// ones succeed, so each attempt has a short timeout and a failed one is retried.
+const TELEGRAM_ATTEMPTS = 3;
+const TELEGRAM_ATTEMPT_TIMEOUT_MS = 8_000;
+const TELEGRAM_RETRY_DELAYS_MS = [1_000, 3_000];
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+class TelegramRejectedError extends Error {}
+
+async function sendOnce({ token, chatId }, text) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
+  const timeout = setTimeout(() => controller.abort(), TELEGRAM_ATTEMPT_TIMEOUT_MS);
   try {
     const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
@@ -192,13 +201,38 @@ export async function sendTelegramMessage({ token, chatId }, text) {
     });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data?.ok) {
-      throw new Error(data?.description || `Telegram API error ${response.status}`);
+      const message = data?.description || `Telegram API error ${response.status}`;
+      // A wrong token or chat id (4xx) will fail every time; only rate limits and server errors are retried
+      if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+        throw new TelegramRejectedError(message);
+      }
+      throw new Error(message);
     }
     return data;
   } catch (error) {
-    if (error.name === 'AbortError') throw new Error('Telegram не ответил за 10 секунд');
+    if (error.name === 'AbortError') {
+      throw new Error(`Telegram не ответил за ${TELEGRAM_ATTEMPT_TIMEOUT_MS / 1000} секунд`);
+    }
+    // Node reports network failures as "fetch failed" with the real reason in `cause`
+    if (error.cause?.code) throw new Error(`${error.message} (${error.cause.code})`);
     throw error;
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** Sends plain text (no parse_mode) so guest input never breaks Markdown/HTML parsing. */
+export async function sendTelegramMessage(target, text) {
+  let lastError;
+  for (let attempt = 1; attempt <= TELEGRAM_ATTEMPTS; attempt++) {
+    try {
+      return await sendOnce(target, text);
+    } catch (error) {
+      lastError = error;
+      if (error instanceof TelegramRejectedError || attempt === TELEGRAM_ATTEMPTS) break;
+      console.warn(`Telegram attempt ${attempt} failed: ${error.message}, retrying`);
+      await sleep(TELEGRAM_RETRY_DELAYS_MS[attempt - 1]);
+    }
+  }
+  throw lastError;
 }
