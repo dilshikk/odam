@@ -10,6 +10,7 @@ import Contact from "./pages/contact/page.tsx";
 import MenuPage from "./pages/menu/page.tsx";
 import ReviewsPublicPage from "./pages/reviews/page.tsx";
 import FaqPublicPage from "./pages/faq/page.tsx";
+import QrLandingPage from "./pages/qr/page.tsx";
 import QrRedirect from "./pages/QrRedirect.tsx";
 import ParkInMall from "./pages/ParkInMall.tsx";
 import NotFound from "./pages/NotFound.tsx";
@@ -27,6 +28,7 @@ import VacanciesPage from "./pages/admin/careers/vacancies/page.tsx";
 import ApplicationsPage from "./pages/admin/careers/applications/page.tsx";
 import FaqPage from "./pages/admin/faq/page.tsx";
 import SettingsPage from "./pages/admin/settings/page.tsx";
+import QrLandingAdminPage from "./pages/admin/qr-landing/page.tsx";
 import ReviewsPage from "./pages/admin/reviews/page.tsx";
 import PromotionsPage from "./pages/admin/promotions/page.tsx";
 import RequestsPage from "./pages/admin/requests/page.tsx";
@@ -52,8 +54,9 @@ export default function App() {
           <Route path="/reviews" element={<ReviewsPublicPage />} />
           <Route path="/faq" element={<FaqPublicPage />} />
 
-          {/* QR-code menu pages */}
-          <Route path="/qr" element={<QrRedirect />} />
+          {/* QR-code pages: /qr is the welcome/review landing, /qr/menu is the PDF menu */}
+          <Route path="/qr" element={<QrLandingPage />} />
+          <Route path="/qr/menu" element={<QrRedirect />} />
           <Route path="/parkinmall" element={<ParkInMall />} />
 
           {/* Admin login — public */}
@@ -136,6 +139,14 @@ export default function App() {
               element={
                 <RoleGuard section="media">
                   <MediaPage />
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="qr-landing"
+              element={
+                <RoleGuard section="qr_landing">
+                  <QrLandingAdminPage />
                 </RoleGuard>
               }
             />
