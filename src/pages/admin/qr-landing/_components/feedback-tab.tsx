@@ -25,8 +25,13 @@ const TELEGRAM_BADGE: Record<QrTelegramStatus, { label: string; className: strin
   pending: { label: "Отправка...", className: "bg-muted text-muted-foreground" },
 };
 
+function isFeedbackStatus(value: string): value is QrFeedbackStatus {
+  return value in FEEDBACK_STATUS_LABELS;
+}
+
 export default function FeedbackTab() {
   const [filter, setFilter] = useState<QrFeedbackStatus | "all">("all");
+  const [reloadKey, setReloadKey] = useState(0);
   const [items, setItems] = useState<QrFeedback[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -52,7 +57,7 @@ export default function FeedbackTab() {
     load(0)
       .catch((err: unknown) => setError(err instanceof Error ? err.message : "Не удалось загрузить отзывы"))
       .finally(() => setLoading(false));
-  }, [load]);
+  }, [load, reloadKey]);
 
   const loadMore = async () => {
     setLoadingMore(true);
@@ -118,7 +123,7 @@ export default function FeedbackTab() {
           <p className="text-sm text-muted-foreground">{error}</p>
           <button
             type="button"
-            onClick={() => setFilter((f) => f)}
+            onClick={() => setReloadKey((k) => k + 1)}
             className="text-sm underline cursor-pointer"
           >
             Повторить
@@ -203,7 +208,10 @@ function FeedbackCard({
         </span>
         <select
           value={item.status}
-          onChange={(e) => void onStatus(item.id, e.target.value as QrFeedbackStatus)}
+          onChange={(e) => {
+            const next = e.target.value;
+            if (isFeedbackStatus(next)) void onStatus(item.id, next);
+          }}
           className="ml-auto text-xs px-2 py-1.5 rounded-md border border-input bg-background cursor-pointer"
           aria-label="Статус отзыва"
         >
