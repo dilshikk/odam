@@ -25,6 +25,9 @@ import activityRoutes from './routes/activity.js';
 import pagesRoutes from './routes/pages.js';
 import mediaRoutes from './routes/media.js';
 import dashboardRoutes from './routes/dashboard.js';
+import qrLandingRoutes from './routes/qrLanding.js';
+import pool from './db/pool.js';
+import { migrateQrLanding } from './db/migrations/qrLanding.js';
 
 dotenv.config();
 
@@ -33,6 +36,10 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// The API runs behind Nginx on 127.0.0.1. Trusting only loopback proxies gives rate limiters
+// the real guest IP from X-Forwarded-For without letting direct clients spoof it.
+app.set('trust proxy', 'loopback');
 
 // Security headers (helmet)
 app.use(helmet({
@@ -84,6 +91,7 @@ app.use('/api/activity', activityRoutes);
 app.use('/api/pages', pagesRoutes);
 app.use('/api/media', mediaRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/qr-landing', qrLandingRoutes);
 
 // Health check
 app.get('/health', (req, res) => {
@@ -103,6 +111,11 @@ app.use((err, req, res, next) => {
 app.use((req, res) => {
   res.status(404).json({ error: 'Route not found' });
 });
+
+// Idempotent: creates the QR landing tables on first start, so deploys need no manual step.
+migrateQrLanding(pool)
+  .then(() => console.log('✓ QR landing tables ready'))
+  .catch((error) => console.error('QR landing migration failed:', error));
 
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
