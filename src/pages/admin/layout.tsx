@@ -26,6 +26,7 @@ import {
   Clock,
   UserCircle,
   ExternalLink,
+  QrCode,
 } from "lucide-react";
 import { cn } from "@/lib/utils.ts";
 import api from "@/lib/api.ts";
@@ -89,6 +90,7 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
       },
       { label: "Акции", icon: Tag, href: "/admin/promotions", section: "promotions" },
       { label: "Медиатека", icon: Image, href: "/admin/media", section: "media" },
+      { label: "QR-лендинг", icon: QrCode, href: "/admin/qr-landing", section: "qr_landing" },
     ],
   },
   {

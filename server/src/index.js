@@ -25,6 +25,7 @@ import activityRoutes from './routes/activity.js';
 import pagesRoutes from './routes/pages.js';
 import mediaRoutes from './routes/media.js';
 import dashboardRoutes from './routes/dashboard.js';
+import qrLandingRoutes from './routes/qrLanding.js';
 
 dotenv.config();
 
@@ -33,6 +34,10 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// The API runs behind Nginx on 127.0.0.1. Trusting only loopback proxies gives rate limiters
+// the real guest IP from X-Forwarded-For without letting direct clients spoof it.
+app.set('trust proxy', 'loopback');
 
 // Security headers (helmet)
 app.use(helmet({
@@ -84,6 +89,7 @@ app.use('/api/activity', activityRoutes);
 app.use('/api/pages', pagesRoutes);
 app.use('/api/media', mediaRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/qr-landing', qrLandingRoutes);
 
 // Health check
 app.get('/health', (req, res) => {
