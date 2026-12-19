@@ -1,13 +1,14 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { motion } from "motion/react";
 import { CheckCircle2, Loader2, Star, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils.ts";
+import { useLanguage } from "@/hooks/use-language.ts";
+import { qrText } from "@/lib/i18n/qr.ts";
 import { publicApi } from "@/lib/public-api.ts";
 import type { QrPublicPlatform } from "@/lib/qr-landing.ts";
 import { copyText } from "../_lib/clipboard.ts";
 
-const RATING_LABELS = ["", "Очень плохо", "Плохо", "Нормально", "Хорошо", "Отлично"] as const;
 // Gives the guest a moment to read the "copied" toast before leaving the page
 const REDIRECT_DELAY_MS = 900;
 
@@ -33,11 +34,14 @@ export default function ReviewSheet({
   thankYouText,
   onClose,
 }: ReviewSheetProps) {
+  const { lang } = useLanguage();
+  const t = qrText[lang];
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState("");
   const [contact, setContact] = useState("");
   const [status, setStatus] = useState<SheetStatus>("idle");
   const [error, setError] = useState<string | null>(null);
+  const redirectTimer = useRef<number | null>(null);
 
   const isNegative = gatingEnabled && rating > 0 && rating <= threshold;
   const busy = status === "submitting" || status === "redirecting";
@@ -53,8 +57,29 @@ export default function ReviewSheet({
     return () => {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", onKey);
+      if (redirectTimer.current !== null) window.clearTimeout(redirectTimer.current);
     };
   }, [onClose]);
+
+  // When the guest comes back from the platform (browser "Back" restores the page from cache,
+  // or the maps app returns to the browser), the sheet would stay stuck on "Opening…". Close it.
+  useEffect(() => {
+    if (status !== "redirecting") return;
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) onClose();
+    };
+    let wasHidden = false;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") wasHidden = true;
+      else if (wasHidden) onClose();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [status, onClose]);
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -62,14 +87,14 @@ export default function ReviewSheet({
     setError(null);
 
     if (!rating) {
-      setError("Выберите оценку от 1 до 5");
+      setError(t.chooseRating);
       return;
     }
     const text = comment.trim();
 
     if (isNegative) {
       if (!text) {
-        setError("Пожалуйста, расскажите, что пошло не так");
+        setError(t.tellWhatWrong);
         return;
       }
       setStatus("submitting");
@@ -83,7 +108,7 @@ export default function ReviewSheet({
         });
         setStatus("done");
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Не удалось отправить отзыв. Попробуйте ещё раз");
+        setError(err instanceof Error ? err.message : t.sendFailed);
         setStatus("idle");
       }
       return;
@@ -92,12 +117,15 @@ export default function ReviewSheet({
     // Copy first: browsers only allow clipboard writes right after the guest's tap
     const copied = text ? await copyText(text) : false;
     if (!platform.url) {
-      setError("Ссылка на эту площадку пока не настроена. Попробуйте другую");
+      setError(t.noPlatformUrl);
       return;
     }
     setStatus("redirecting");
-    if (copied) toast.success("Текст отзыва скопирован — вставьте его на странице площадки");
-    window.setTimeout(() => window.location.assign(platform.url), copied ? REDIRECT_DELAY_MS : 0);
+    if (copied) toast.success(t.copiedToast);
+    redirectTimer.current = window.setTimeout(
+      () => window.location.assign(platform.url),
+      copied ? REDIRECT_DELAY_MS : 0
+    );
   };
 
   return (
@@ -108,7 +136,7 @@ export default function ReviewSheet({
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2, ease: "easeOut" }}
-        onClick={busy ? undefined : onClose}
+        onClick={status === "submitting" ? undefined : onClose}
       />
       <motion.div
         role="dialog"
@@ -127,13 +155,14 @@ export default function ReviewSheet({
             {platform.icon}
           </span>
           <h2 id="qr-review-title" className="flex-1 text-[17px] font-semibold">
-            {status === "done" ? "Отзыв отправлен" : `Отзыв — ${platform.name}`}
+            {status === "done" ? t.sentTitle : t.reviewTitle(platform.name)}
           </h2>
+          {/* Stays clickable while redirecting, so a guest who came back can always close the sheet */}
           <button
             type="button"
             onClick={onClose}
-            disabled={busy}
-            aria-label="Закрыть"
+            disabled={status === "submitting"}
+            aria-label={t.close}
             className="flex size-9 cursor-pointer items-center justify-center rounded-full text-[#8A8A8A] transition-colors hover:bg-[#F1EFEA] disabled:opacity-40"
           >
             <X className="size-5" />
@@ -151,20 +180,20 @@ export default function ReviewSheet({
               onClick={onClose}
               className="mt-6 w-full cursor-pointer rounded-xl bg-[#B5915B] py-3.5 text-[15px] font-semibold text-white transition-colors hover:bg-[#A6824D]"
             >
-              Закрыть
+              {t.close}
             </button>
           </div>
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="pt-5" noValidate>
-            <p className="text-center text-sm text-[#7A7A7A]">Как вам у нас?</p>
-            <div className="mt-2 flex justify-center gap-1" role="radiogroup" aria-label="Оценка">
+            <p className="text-center text-sm text-[#7A7A7A]">{t.howWasIt}</p>
+            <div className="mt-2 flex justify-center gap-1" role="radiogroup" aria-label={t.ratingAria}>
               {[1, 2, 3, 4, 5].map((value) => (
                 <button
                   key={value}
                   type="button"
                   role="radio"
                   aria-checked={rating === value}
-                  aria-label={`${value} из 5`}
+                  aria-label={t.outOf(value)}
                   onClick={() => {
                     setRating(value);
                     setError(null);
@@ -181,41 +210,40 @@ export default function ReviewSheet({
                 </button>
               ))}
             </div>
-            <p className="mt-1 h-5 text-center text-sm font-medium text-[#8A7350]">{RATING_LABELS[rating]}</p>
+            <p className="mt-1 h-5 text-center text-sm font-medium text-[#8A7350]">
+              {rating > 0 ? t.ratingLabels[rating - 1] : ""}
+            </p>
 
             {isNegative && (
               <p className="mt-4 rounded-xl bg-[#F7F3EC] px-4 py-3 text-[13px] leading-relaxed text-[#5E5546]">
-                Нам очень жаль. Ваш отзыв сразу получит управляющий — он лично разберётся в ситуации.
+                {t.sorry}
               </p>
             )}
 
             <label className="mt-4 block">
               <span className="mb-1.5 block text-sm font-medium">
-                Комментарий{isNegative && <span className="text-[#C0392B]"> *</span>}
+                {t.comment}
+                {isNegative && <span className="text-[#C0392B]"> *</span>}
               </span>
               <textarea
                 rows={4}
                 value={comment}
                 maxLength={2000}
                 onChange={(e) => setComment(e.target.value)}
-                placeholder={
-                  isNegative
-                    ? "Расскажите, что пошло не так"
-                    : "Напишите пару слов — мы скопируем текст, чтобы вы могли вставить его в отзыв"
-                }
+                placeholder={isNegative ? t.commentNegativePh : t.commentPositivePh}
                 className={cn(inputClass, "resize-none")}
               />
             </label>
 
             <label className="mt-3 block">
               <span className="mb-1.5 block text-sm font-medium">
-                Контакт для связи <span className="font-normal text-[#8A8A8A]">(необязательно)</span>
+                {t.contact} <span className="font-normal text-[#8A8A8A]">{t.optional}</span>
               </span>
               <input
                 value={contact}
                 maxLength={255}
                 onChange={(e) => setContact(e.target.value)}
-                placeholder="+998 90 123 45 67 или @username"
+                placeholder={t.contactPh}
                 autoComplete="tel"
                 className={inputClass}
               />
@@ -235,16 +263,14 @@ export default function ReviewSheet({
               {busy && <Loader2 className="size-4 animate-spin" />}
               {isNegative
                 ? status === "submitting"
-                  ? "Отправляем…"
-                  : "Отправить управляющему"
+                  ? t.sending
+                  : t.sendToManager
                 : status === "redirecting"
-                  ? "Переходим…"
-                  : `Перейти в ${platform.name}`}
+                  ? t.redirecting
+                  : t.goTo(platform.name)}
             </button>
             {!isNegative && rating > 0 && (
-              <p className="mt-2 text-center text-xs text-[#8A8A8A]">
-                Текст комментария скопируется — останется только вставить его
-              </p>
+              <p className="mt-2 text-center text-xs text-[#8A8A8A]">{t.copyHint}</p>
             )}
           </form>
         )}
