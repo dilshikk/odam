@@ -5,6 +5,11 @@
  * Default base URL is '/api' (relative).
  * See src/lib/api.ts for VITE_API_URL usage notes.
  */
+import type {
+  QrFeedbackPayload,
+  QrFeedbackResult,
+  QrPublicConfig,
+} from "@/lib/qr-landing.ts";
 
 function resolveBaseUrl(): string {
   const raw = import.meta.env.VITE_API_URL as string | undefined;
@@ -22,6 +27,24 @@ async function publicFetch<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** POST without auth. Surfaces the server's `{ error }` message so forms can show it. */
+async function publicPost<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const message =
+      data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+        ? data.error
+        : `API error ${res.status}`;
+    throw new Error(message);
+  }
+  return data as T;
+}
+
 export const publicApi = {
   getPage: (slug: string) => publicFetch<PageData>(`/pages/${encodeURIComponent(slug)}`),
   getSections: () => publicFetch<PublicSection[]>('/sections'),
@@ -34,6 +57,10 @@ export const publicApi = {
     const query = category ? `?category=${encodeURIComponent(category)}` : '';
     return publicFetch<PublicFaqItem[]>(`/faq${query}`);
   },
+  /** QR landing content. Contains no secrets (no bot token, no chat id). */
+  getQrLanding: () => publicFetch<QrPublicConfig>('/qr-landing/public'),
+  submitQrFeedback: (payload: QrFeedbackPayload) =>
+    publicPost<QrFeedbackResult>('/qr-landing/feedback', payload),
 };
 
 /**
@@ -63,7 +90,7 @@ export function getPublicFileUrl(fileUrl: string | null | undefined): string {
   return fileUrl.startsWith('/') ? fileUrl : `/${fileUrl}`;
 }
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// ─── Types ──────────────────────────────────────────────────────────────────────────
 
 export type PageData = {
   id: number;
