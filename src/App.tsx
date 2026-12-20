@@ -11,7 +11,6 @@ import MenuPage from "./pages/menu/page.tsx";
 import ReviewsPublicPage from "./pages/reviews/page.tsx";
 import FaqPublicPage from "./pages/faq/page.tsx";
 import QrLandingPage from "./pages/qr/page.tsx";
-import QrRedirect from "./pages/QrRedirect.tsx";
 import ParkInMall from "./pages/ParkInMall.tsx";
 import NotFound from "./pages/NotFound.tsx";
 import AdminLayout from "./pages/admin/layout.tsx";
@@ -54,9 +53,9 @@ export default function App() {
           <Route path="/reviews" element={<ReviewsPublicPage />} />
           <Route path="/faq" element={<FaqPublicPage />} />
 
-          {/* QR-code pages: /qr is the welcome/review landing, /qr/menu is the PDF menu */}
+          {/* QR-code pages: /qr is the welcome/review landing.
+              /qr/menu is the live menu app (dilshikk/mini-app), proxied by nginx — see nginx/mado.conf */}
           <Route path="/qr" element={<QrLandingPage />} />
-          <Route path="/qr/menu" element={<QrRedirect />} />
           <Route path="/parkinmall" element={<ParkInMall />} />
 
           {/* Admin login — public */}
