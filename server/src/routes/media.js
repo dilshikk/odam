@@ -5,6 +5,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import pool from '../db/pool.js';
 import { authenticate, authorize } from '../middleware/auth.js';
+import { compressImage } from '../lib/imageResize.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -76,19 +77,19 @@ function resolveUniqueDiskName(desiredName, oldDiskName) {
   }
 }
 
+/** Имя файла с расширением результата: «IMG_0001.PNG» → «IMG_0001.jpg», если PNG стал JPEG. */
+function withExt(originalName, ext) {
+  const base = path.basename(originalName, path.extname(originalName)) || 'image';
+  return `${base}${ext}`;
+}
+
 // ── Multer config ─────────────────────────────────────────────────────────────
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadDir),
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    cb(null, `orig-${Date.now()}${ext}`);
-  },
-});
-
+// Файлы держим в памяти: на диск попадает уже сжатая версия, оригинал не сохраняется.
+// 20 МБ — как client_max_body_size в Nginx (nginx/mado.conf).
 const upload = multer({
-  storage,
-  limits: { fileSize: 10 * 1024 * 1024 },
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
     if (allowed.includes(file.mimetype)) cb(null, true);
@@ -199,15 +200,33 @@ router.post(
 
     const { category_id } = req.body;
 
-    const inserted = [];
+    // Сначала сжимаем все файлы: битая картинка отклоняет загрузку целиком, ничего не записав
+    const processed = [];
     for (const file of req.files) {
-      const filePath = `/uploads/${file.filename}`;
-      const result = await pool.query(
+      try {
+        processed.push({ file, result: await compressImage(file.buffer, file.mimetype) });
+      } catch {
+        return res.status(400).json({ error: `Не удалось обработать картинку: ${file.originalname}` });
+      }
+    }
+
+    const inserted = [];
+    for (const [i, { file, result }] of processed.entries()) {
+      const diskName = `orig-${Date.now()}-${i}${result.ext}`;
+      await fs.promises.writeFile(path.join(uploadDir, diskName), result.buffer);
+      const dbResult = await pool.query(
         `INSERT INTO media (filename, file_url, file_size, file_type, category_id, uploaded_by)
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-        [file.originalname, filePath, file.size, file.mimetype, category_id || null, req.user.id]
+        [
+          withExt(file.originalname, result.ext),
+          `/uploads/${diskName}`,
+          result.buffer.length,
+          result.mimetype,
+          category_id || null,
+          req.user.id,
+        ]
       );
-      inserted.push(withFullUrl(req, result.rows[0]));
+      inserted.push(withFullUrl(req, dbResult.rows[0]));
     }
 
     await pool.query(
