@@ -6,6 +6,8 @@ import api from "@/lib/api.ts";
 
 const MAX_FILE_SIZE_MB = 50;
 const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
+// Longest side of the cropped image (8000×6000 → 1000×750). The server enforces the same limit.
+const MAX_IMAGE_DIMENSION = 1000;
 
 function centerAspectCrop(mediaWidth: number, mediaHeight: number, aspect: number): Crop {
   return centerCrop(
@@ -13,6 +15,12 @@ function centerAspectCrop(mediaWidth: number, mediaHeight: number, aspect: numbe
     mediaWidth,
     mediaHeight
   );
+}
+
+/** Scale width/height down so the longest side is at most MAX_IMAGE_DIMENSION (never upscale). */
+function fitWithinMax(width: number, height: number): { width: number; height: number } {
+  const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(width, height));
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
 async function getCroppedBlob(
@@ -26,12 +34,18 @@ async function getCroppedBlob(
   const scaleX = image.naturalWidth / image.width;
   const scaleY = image.naturalHeight / image.height;
 
-  // Use exact output dimensions if provided, otherwise use natural crop size
-  canvas.width = outputWidth ?? Math.round(crop.width * scaleX);
-  canvas.height = outputHeight ?? Math.round(crop.height * scaleY);
+  // Use exact output dimensions if provided, otherwise natural crop size — both capped
+  const target = fitWithinMax(
+    outputWidth ?? Math.round(crop.width * scaleX),
+    outputHeight ?? Math.round(crop.height * scaleY),
+  );
+  canvas.width = target.width;
+  canvas.height = target.height;
 
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("No canvas context");
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
 
   ctx.drawImage(
     image,
@@ -45,14 +59,19 @@ async function getCroppedBlob(
     canvas.height
   );
 
+  const baseName = fileName.replace(/\.[^.]+$/, "") || "image";
+
   return new Promise<File>((resolve, reject) => {
     canvas.toBlob(
       (blob) => {
         if (!blob) { reject(new Error("Canvas toBlob failed")); return; }
-        resolve(new File([blob], fileName, { type: "image/jpeg" }));
+        // Some old browsers can't encode WebP and silently fall back to PNG
+        const type = blob.type || "image/webp";
+        const ext = type === "image/webp" ? "webp" : type === "image/png" ? "png" : "jpg";
+        resolve(new File([blob], `${baseName}.${ext}`, { type }));
       },
-      "image/jpeg",
-      0.92
+      "image/webp",
+      0.85
     );
   });
 }
