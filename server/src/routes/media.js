@@ -1,7 +1,9 @@
 import express from 'express';
 import multer from 'multer';
+import sharp from 'sharp';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import pool from '../db/pool.js';
 import { authenticate, authorize } from '../middleware/auth.js';
@@ -13,6 +15,39 @@ const uploadDir = path.resolve(process.cwd(), 'uploads');
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
 
 const router = express.Router();
+
+// ── Image compression settings ────────────────────────────────────────────────
+// Longest side of every uploaded image is capped at this many pixels
+// (e.g. 8000×6000 → 1000×750). Smaller images are never upscaled.
+const MAX_IMAGE_DIMENSION = 1000;
+const WEBP_QUALITY = 80;
+
+/**
+ * Resize + convert an uploaded image buffer to WebP and write it to disk.
+ * Returns { diskName, size }.
+ */
+async function compressImage(file) {
+  const isGif = file.mimetype === 'image/gif';
+  const diskName = `img-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.webp`;
+  const outPath = path.join(uploadDir, diskName);
+
+  const info = await sharp(file.buffer, { animated: isGif })
+    .rotate() // respect EXIF orientation from phone photos
+    .resize(MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION, {
+      fit: 'inside',
+      withoutEnlargement: true,
+    })
+    .webp({ quality: WEBP_QUALITY })
+    .toFile(outPath);
+
+  return { diskName, size: info.size };
+}
+
+/** "photo.JPG" → "photo.webp" */
+function toWebpName(originalName) {
+  const base = path.basename(originalName, path.extname(originalName)) || 'image';
+  return `${base}.webp`;
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -77,18 +112,12 @@ function resolveUniqueDiskName(desiredName, oldDiskName) {
 }
 
 // ── Multer config ─────────────────────────────────────────────────────────────
-
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadDir),
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    cb(null, `orig-${Date.now()}${ext}`);
-  },
-});
+// Files are kept in memory so sharp can compress them before anything
+// is written to disk — originals are never stored.
 
 const upload = multer({
-  storage,
-  limits: { fileSize: 10 * 1024 * 1024 },
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024 }, // matches nginx client_max_body_size
   fileFilter: (req, file, cb) => {
     const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
     if (allowed.includes(file.mimetype)) cb(null, true);
@@ -201,11 +230,18 @@ router.post(
 
     const inserted = [];
     for (const file of req.files) {
-      const filePath = `/uploads/${file.filename}`;
+      let compressed;
+      try {
+        compressed = await compressImage(file);
+      } catch (err) {
+        return res.status(400).json({ error: `Не удалось обработать изображение: ${file.originalname}` });
+      }
+
+      const filePath = `/uploads/${compressed.diskName}`;
       const result = await pool.query(
         `INSERT INTO media (filename, file_url, file_size, file_type, category_id, uploaded_by)
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-        [file.originalname, filePath, file.size, file.mimetype, category_id || null, req.user.id]
+        [toWebpName(file.originalname), filePath, compressed.size, 'image/webp', category_id || null, req.user.id]
       );
       inserted.push(withFullUrl(req, result.rows[0]));
     }
@@ -249,15 +285,15 @@ router.patch('/:id/rename', authenticate, authorize(['admin', 'marketing', 'cont
   let newFileUrl = oldFileUrl;
 
   if (isLocal) {
-    const oldDiskName = path.basename(oldFileUrl);   // e.g. orig-1787887561860.jpg
-    const oldExt = path.extname(oldDiskName);         // e.g. .jpg
+    const oldDiskName = path.basename(oldFileUrl);   // e.g. img-1787887561860-ab12cd34.webp
+    const oldExt = path.extname(oldDiskName);         // e.g. .webp
 
-    // Build sanitized desired disk name, preserving extension
+    // Build sanitized desired disk name, always keeping the real extension
     const userExt = path.extname(newDisplayName);
-    const baseSanitized = sanitizeDiskName(newDisplayName);
-    const desiredDiskName = userExt ? baseSanitized : `${baseSanitized}${oldExt}`;
+    const baseSanitized = sanitizeDiskName(path.basename(newDisplayName, userExt));
+    const desiredDiskName = `${baseSanitized}${oldExt}`;
 
-    // Resolve collision: if desired name is taken, use logo-1.jpg, logo-2.jpg …
+    // Resolve collision: if desired name is taken, use logo-1.webp, logo-2.webp …
     const newDiskName = resolveUniqueDiskName(desiredDiskName, oldDiskName);
     newFileUrl = `/uploads/${newDiskName}`;
 
